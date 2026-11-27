@@ -1,0 +1,7 @@
+.env
+license-data.json
+license-data.local.json
+*.local.json
+license-data.json.*.tmp
+.test-license-data-*.json
+.test-license-data-*.json.*.tmp

@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: munizkify-v3-license-server
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: MK_LICENSE_SECRET
+        sync: false
+      - key: MK_ADMIN_TOKEN
+        sync: false
+      - key: MK_DATA_FILE
+        value: /var/data/license-data.json
+      - key: MK_TOKEN_TTL_SECONDS
+        value: "300"
+      - key: MK_RATE_LIMIT_MAX
+        value: "60"
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "3000"
+    disk:
+      name: license-data
+      mountPath: /var/data
+      sizeGB: 1

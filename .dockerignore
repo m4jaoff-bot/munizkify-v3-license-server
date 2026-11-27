@@ -1,0 +1,10 @@
+.env
+.env.*
+license-data*.json
+*.local.json
+node_modules
+.git
+.gitignore
+npm-debug.log
+Dockerfile
+.dockerignore
