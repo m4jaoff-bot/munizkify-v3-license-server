@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Munizkify V3 — Administração de keys</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 1500px; margin: 1.5rem auto; padding: 0 1rem; }
+    .controls, .issue-form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+    .issue-form { padding: 1rem; margin: 1rem 0; border: 1px solid #8885; border-radius: .7rem; }
+    input { min-width: 12rem; padding: .5rem; }
+    input[type=number] { min-width: 6rem; width: 7rem; }
+    button { padding: .55rem .8rem; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: wait; }
+    #message { min-height: 1.5rem; margin: 1rem 0; }
+    .error { color: #d33; }
+    .new-key { padding: .8rem; border: 1px solid #3a5; border-radius: .6rem; margin: .8rem 0; }
+    code { user-select: all; word-break: break-all; }
+    .table-container { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .5rem; border-bottom: 1px solid #8886; text-align: left; white-space: nowrap; }
+    th { background: #8881; }
+    .actions { display: flex; gap: .35rem; }
+    .actions button { padding: .35rem .55rem; }
+    .paused { color: #d90; }
+    .revoked { color: #d33; }
+    .active { color: #3a5; }
+  </style>
+</head>
+<body>
+  <h1>Munizkify V3 — Administração de keys</h1>
+  <div class="controls">
+    <label for="admin-token">Token administrativo</label>
+    <input id="admin-token" type="password" autocomplete="off" spellcheck="false">
+    <button id="refresh" type="button">Atualizar</button>
+    <button id="logout" type="button">Sair</button>
+  </div>
+
+  <form class="issue-form" id="issue-form">
+    <strong>Gerar nova key</strong>
+    <input id="customer-name" placeholder="Nome do cliente" maxlength="120" required>
+    <input id="customer-contact" placeholder="Contato (WhatsApp, e-mail etc.)" maxlength="160">
+    <label>Dias <input id="expiry-days" type="number" min="1" max="3650" value="30" required></label>
+    <label>Dispositivos <input id="max-devices" type="number" min="1" max="100" value="1" required></label>
+    <button id="issue" type="submit">Gerar key</button>
+  </form>
+
+  <div class="new-key" id="new-key-box" hidden>
+    <strong>Key gerada — copie agora; ela não será exibida novamente:</strong>
+    <p><code id="new-key"></code></p>
+    <p id="new-key-expiry"></p>
+    <button id="copy-key" type="button">Copiar key</button>
+  </div>
+
+  <p id="message" role="status">Informe o token administrativo e clique em Atualizar.</p>
+  <p id="license-count"></p>
+  <div class="table-container">
+    <table>
+      <thead><tr>
+        <th>Nome</th><th>Contato</th><th>Key ID</th><th>Status</th><th>Início</th>
+        <th>Expira</th><th>Tempo restante</th><th>Dispositivos</th><th>Último acesso</th><th>Ações</th>
+      </tr></thead>
+      <tbody id="license-rows"></tbody>
+    </table>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+      let adminToken = "";
+      let latestKey = "";
+      const tokenInput = document.getElementById("admin-token");
+      const refreshButton = document.getElementById("refresh");
+      const logoutButton = document.getElementById("logout");
+      const issueForm = document.getElementById("issue-form");
+      const issueButton = document.getElementById("issue");
+      const message = document.getElementById("message");
+      const count = document.getElementById("license-count");
+      const rows = document.getElementById("license-rows");
+      const newKeyBox = document.getElementById("new-key-box");
+      const newKey = document.getElementById("new-key");
+      const newKeyExpiry = document.getElementById("new-key-expiry");
+
+      function showMessage(value, isError = false) {
+        message.textContent = value;
+        message.className = isError ? "error" : "";
+      }
+
+      function addCell(row, value, className = "") {
+        const cell = document.createElement("td");
+        cell.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+        if (className) cell.className = className;
+        row.appendChild(cell);
+      }
+
+      function maskedId(value) {
+        const id = String(value || "");
+        if (!id) return "—";
+        return id.length <= 12 ? id : id.slice(0, 8) + "…" + id.slice(-4);
+      }
+
+      function formatDate(value) {
+        if (!value) return "—";
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("pt-BR");
+      }
+
+      function remainingTime(seconds) {
+        const value = Number(seconds);
+        if (!Number.isFinite(value) || value <= 0) return "Expirada";
+        const whole = Math.floor(value);
+        const days = Math.floor(whole / 86400);
+        const hours = Math.floor((whole % 86400) / 3600);
+        const minutes = Math.floor((whole % 3600) / 60);
+        return days + "d " + hours + "h " + minutes + "m " + (whole % 60) + "s";
+      }
+
+      async function api(path, options = {}) {
+        if (!adminToken) throw new Error("Informe o token administrativo.");
+        const response = await fetch(path, {
+          method: options.method || "GET",
+          headers: { Authorization: "Bearer " + adminToken, Accept: "application/json", ...(options.body ? { "Content-Type": "application/json" } : {}) },
+          body: options.body ? JSON.stringify(options.body) : undefined,
+          cache: "no-store"
+        });
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          adminToken = "";
+          throw new Error("Token administrativo inválido.");
+        }
+        if (!response.ok) throw new Error(body.error?.message || "Falha HTTP " + response.status + ".");
+        return body;
+      }
+
+      function actionButton(row, action, keyId, label) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.dataset.action = action;
+        button.dataset.id = keyId;
+        row.appendChild(button);
+        return button;
+      }
+
+      function renderLicenses(licenses) {
+        rows.replaceChildren();
+        for (const license of licenses) {
+          const row = document.createElement("tr");
+          addCell(row, license.customerName || "Sem nome");
+          addCell(row, license.customerContact || "—");
+          addCell(row, maskedId(license.id));
+          addCell(row, license.status, license.status);
+          addCell(row, formatDate(license.createdAt));
+          addCell(row, formatDate(license.expiresAt));
+          addCell(row, remainingTime(license.secondsRemaining));
+          addCell(row, String(license.deviceCount) + " / " + String(license.maxDevices));
+          addCell(row, formatDate(license.lastSeenAt));
+          const actions = document.createElement("td");
+          actions.className = "actions";
+          if (license.status === "active") actionButton(actions, "pause", license.id, "Pausar");
+          if (license.status === "paused") actionButton(actions, "resume", license.id, "Retomar");
+          if (license.status !== "revoked") actionButton(actions, "revoke", license.id, "Revogar");
+          row.appendChild(actions);
+          rows.appendChild(row);
+        }
+        count.textContent = licenses.length + (licenses.length === 1 ? " key" : " keys");
+      }
+
+      async function refresh() {
+        const enteredToken = tokenInput.value;
+        if (enteredToken) {
+          adminToken = enteredToken;
+          tokenInput.value = "";
+        }
+        refreshButton.disabled = true;
+        showMessage("Carregando…");
+        try {
+          const licenses = await api("/licenses");
+          if (!Array.isArray(licenses)) throw new Error("Resposta inválida do servidor.");
+          renderLicenses(licenses);
+          showMessage("Atualizado em " + new Date().toLocaleString("pt-BR") + ".");
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : "Falha na consulta.", true);
+        } finally {
+          refreshButton.disabled = false;
+        }
+      }
+
+      async function issue(event) {
+        event.preventDefault();
+        issueButton.disabled = true;
+        showMessage("Gerando key…");
+        try {
+          const customerName = document.getElementById("customer-name").value.trim();
+          const customerContact = document.getElementById("customer-contact").value.trim();
+          const expiryDays = Number(document.getElementById("expiry-days").value);
+          const maxDevices = Number(document.getElementById("max-devices").value);
+          if (!customerName) throw new Error("Informe o nome do cliente.");
+          const result = await api("/issue", { method: "POST", body: { customerName, customerContact, expiryDays, maxDevices } });
+          latestKey = result.key;
+          newKey.textContent = latestKey;
+          newKeyExpiry.textContent = "Cliente: " + customerName + " · Expira em " + formatDate(result.expiresAt) + " · Dispositivos: " + maxDevices;
+          newKeyBox.hidden = false;
+          document.getElementById("customer-name").value = "";
+          document.getElementById("customer-contact").value = "";
+          showMessage("Key gerada. Copie e envie ao cliente por canal privado.");
+          await refresh();
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : "Falha ao gerar key.", true);
+        } finally {
+          issueButton.disabled = false;
+        }
+      }
+
+      async function rowAction(event) {
+        const button = event.target.closest("button[data-action]");
+        if (!button) return;
+        const action = button.dataset.action;
+        const keyId = button.dataset.id;
+        if (action === "revoke" && !window.confirm("Revogar esta key? O cliente perderá o acesso.")) return;
+        button.disabled = true;
+        try {
+          if (action === "revoke") await api("/revoke", { method: "POST", body: { keyId } });
+          else await api("/pause", { method: "POST", body: { keyId, paused: action === "pause" } });
+          showMessage("Ação aplicada.");
+          await refresh();
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : "Falha na ação.", true);
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      function logout() {
+        adminToken = "";
+        latestKey = "";
+        tokenInput.value = "";
+        rows.replaceChildren();
+        count.textContent = "";
+        newKeyBox.hidden = true;
+        newKey.textContent = "";
+        showMessage("Sessão encerrada.");
+      }
+
+      refreshButton.addEventListener("click", () => { void refresh(); });
+      logoutButton.addEventListener("click", logout);
+      issueForm.addEventListener("submit", event => { void issue(event); });
+      rows.addEventListener("click", event => { void rowAction(event); });
+      tokenInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") { event.preventDefault(); void refresh(); }
+      });
+      document.getElementById("copy-key").addEventListener("click", async () => {
+        if (!latestKey) return;
+        try { await navigator.clipboard.writeText(latestKey); showMessage("Key copiada."); }
+        catch { showMessage("Não foi possível copiar automaticamente; selecione a key.", true); }
+      });
+    })();
+  </script>
+</body>
+</html>

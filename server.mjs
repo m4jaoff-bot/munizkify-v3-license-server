@@ -13,156 +13,7 @@ import { fileURLToPath } from "node:url";
 const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_FILE = path.join(MODULE_DIRECTORY, "license-data.json");
 const MAX_BODY_BYTES = 16 * 1024;
-const ADMIN_HTML = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>License administration</title>
-  <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
-    .controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
-    input { min-width: 20rem; padding: .5rem; }
-    button { padding: .55rem .9rem; cursor: pointer; }
-    #message { min-height: 1.5rem; margin: 1rem 0; }
-    .error { color: #d33; }
-    .table-container { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: .55rem; border-bottom: 1px solid #8886; text-align: left; white-space: nowrap; }
-    th { background: #8881; }
-  </style>
-</head>
-<body>
-  <h1>License administration</h1>
-  <div class="controls">
-    <label for="admin-token">Admin token</label>
-    <input id="admin-token" type="password" autocomplete="off" spellcheck="false">
-    <button id="refresh" type="button">Refresh</button>
-    <button id="logout" type="button">Logout</button>
-  </div>
-  <p id="message" role="status">Enter your admin token, then select Refresh.</p>
-  <p id="license-count"></p>
-  <div class="table-container">
-    <table>
-      <thead><tr>
-        <th>License ID</th><th>Status</th><th>Created</th><th>Expires</th>
-        <th>Remaining</th><th>Devices</th><th>Last seen</th>
-      </tr></thead>
-      <tbody id="license-rows"></tbody>
-    </table>
-  </div>
-  <script>
-    (() => {
-      "use strict";
-      let adminToken = "";
-      const tokenInput = document.getElementById("admin-token");
-      const refreshButton = document.getElementById("refresh");
-      const logoutButton = document.getElementById("logout");
-      const message = document.getElementById("message");
-      const count = document.getElementById("license-count");
-      const rows = document.getElementById("license-rows");
-
-      function showMessage(value, isError = false) {
-        message.textContent = value;
-        message.className = isError ? "error" : "";
-      }
-
-      function addCell(row, value) {
-        const cell = document.createElement("td");
-        cell.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
-        row.appendChild(cell);
-      }
-
-      function maskedId(value) {
-        const id = String(value || "");
-        if (!id) return "—";
-        if (id.length <= 8) return "••••" + id.slice(-2);
-        return id.slice(0, 8) + "…" + id.slice(-4);
-      }
-
-      function remainingTime(seconds) {
-        const value = Number(seconds);
-        if (!Number.isFinite(value) || value <= 0) return "Expired";
-        const whole = Math.floor(value);
-        const days = Math.floor(whole / 86400);
-        const hours = Math.floor((whole % 86400) / 3600);
-        const minutes = Math.floor((whole % 3600) / 60);
-        return days + "d " + hours + "h " + minutes + "m " + (whole % 60) + "s";
-      }
-
-      function renderLicenses(licenses) {
-        rows.replaceChildren();
-        for (const license of licenses) {
-          const row = document.createElement("tr");
-          addCell(row, maskedId(license.id));
-          addCell(row, license.status);
-          addCell(row, license.createdAt);
-          addCell(row, license.expiresAt);
-          addCell(row, remainingTime(license.secondsRemaining));
-          addCell(row, String(license.deviceCount) + " / " + String(license.maxDevices));
-          addCell(row, license.lastSeenAt);
-          rows.appendChild(row);
-        }
-        count.textContent = licenses.length + (licenses.length === 1 ? " license" : " licenses");
-      }
-
-      async function refresh() {
-        const enteredToken = tokenInput.value;
-        if (enteredToken) {
-          adminToken = enteredToken;
-          tokenInput.value = "";
-        }
-        if (!adminToken) {
-          showMessage("Enter an admin token before refreshing.", true);
-          return;
-        }
-
-        refreshButton.disabled = true;
-        showMessage("Loading…");
-        try {
-          const response = await fetch("/licenses", {
-            method: "GET",
-            headers: { Authorization: "Bearer " + adminToken, Accept: "application/json" },
-            cache: "no-store"
-          });
-          if (response.status === 401) {
-            adminToken = "";
-            throw new Error("Unauthorized. Enter a valid admin token and try again.");
-          }
-          if (!response.ok) throw new Error("Request failed with HTTP " + response.status + ".");
-          const licenses = await response.json();
-          if (!Array.isArray(licenses)) throw new Error("The server returned an invalid response.");
-          renderLicenses(licenses);
-          showMessage("Updated " + new Date().toLocaleString() + ".");
-        } catch (error) {
-          showMessage(error instanceof Error ? error.message : "Request failed.", true);
-        } finally {
-          refreshButton.disabled = false;
-        }
-      }
-
-      function logout() {
-        adminToken = "";
-        tokenInput.value = "";
-        rows.replaceChildren();
-        count.textContent = "";
-        showMessage("Logged out.");
-      }
-
-      refreshButton.addEventListener("click", () => { void refresh(); });
-      logoutButton.addEventListener("click", logout);
-      tokenInput.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void refresh();
-        }
-      });
-    })();
-  </script>
-</body>
-</html>
-`;
+const ADMIN_HTML = fs.readFileSync(path.join(MODULE_DIRECTORY, "admin.html"), "utf8");
 
 class HttpError extends Error {
   constructor(status, code, message, { retryAfter } = {}) {
@@ -204,6 +55,14 @@ function requiredString(value, name, maximumLength) {
     value.length > maximumLength
   ) {
     throw new HttpError(400, "INVALID_REQUEST", `${name} must be a non-empty string of at most ${maximumLength} characters`);
+  }
+  return value.trim();
+}
+
+function optionalString(value, name, maximumLength) {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string" || value.length > maximumLength) {
+    throw new HttpError(400, "INVALID_REQUEST", `${name} must be a string of at most ${maximumLength} characters`);
   }
   return value.trim();
 }
@@ -356,6 +215,9 @@ export function createLicenseServer() {
     }
     if (license.status === "revoked") {
       throw new HttpError(403, "KEY_REVOKED", "License key has been revoked");
+    }
+    if (license.status === "paused") {
+      throw new HttpError(403, "KEY_PAUSED", "License key is paused");
     }
     if (license.status !== "active") {
       throw new HttpError(403, "KEY_INACTIVE", "License key is not active");
@@ -523,6 +385,9 @@ export function createLicenseServer() {
             lastSeenAt,
             status: license.status,
             revokedAt: license.revokedAt,
+            pausedAt: license.pausedAt || null,
+            customerName: license.customerName || "",
+            customerContact: license.customerContact || "",
             secondsRemaining,
           };
         });
@@ -535,6 +400,8 @@ export function createLicenseServer() {
         const body = await readJsonBody(request);
         const expiryDays = body.expiryDays ?? 365;
         const maxDevices = body.maxDevices ?? 1;
+        const customerName = optionalString(body.customerName, "customerName", 120);
+        const customerContact = optionalString(body.customerContact, "customerContact", 160);
         if (!Number.isInteger(expiryDays) || expiryDays < 1 || expiryDays > 3650) {
           throw new HttpError(400, "INVALID_REQUEST", "expiryDays must be an integer from 1 through 3650");
         }
@@ -559,6 +426,9 @@ export function createLicenseServer() {
             maxDevices,
             status: "active",
             revokedAt: null,
+            pausedAt: null,
+            customerName,
+            customerContact,
             devices: [],
           };
           next.licenses.push(license);
@@ -569,6 +439,8 @@ export function createLicenseServer() {
             maxDevices,
             expiresAt: license.expiresAt,
             status: license.status,
+            customerName,
+            customerContact,
           };
         });
         sendJson(response, 201, result);
@@ -636,13 +508,32 @@ export function createLicenseServer() {
         return;
       }
 
+      if (pathname === "/pause" && request.method === "POST") {
+        requireAdmin(request);
+        const body = await readJsonBody(request);
+        const keyId = requiredString(body.keyId, "keyId", 64);
+        const paused = body.paused === undefined ? true : body.paused;
+        if (typeof paused !== "boolean") throw new HttpError(400, "INVALID_REQUEST", "paused must be boolean");
+        const result = await updateStore((next) => {
+          const license = next.licenses.find(candidate => candidate.id === keyId);
+          if (!license) throw new HttpError(404, "KEY_NOT_FOUND", "License key was not found");
+          if (license.status === "revoked") throw new HttpError(403, "KEY_REVOKED", "License key has been revoked");
+          license.status = paused ? "paused" : "active";
+          license.pausedAt = paused ? (license.pausedAt || new Date().toISOString()) : null;
+          return { keyId: license.id, status: license.status, pausedAt: license.pausedAt };
+        });
+        sendJson(response, 200, result);
+        return;
+      }
+
       if (pathname === "/revoke" && request.method === "POST") {
         requireAdmin(request);
         const body = await readJsonBody(request);
-        const rawKey = requiredString(body.key, "key", 512);
-        const keyHash = domainHash("license-key", rawKey);
+        const keyId = body.keyId === undefined ? null : requiredString(body.keyId, "keyId", 64);
+        const rawKey = keyId ? null : requiredString(body.key, "key", 512);
+        const keyHash = rawKey ? domainHash("license-key", rawKey) : null;
         const result = await updateStore((next) => {
-          const license = findLicense(next, keyHash);
+          const license = keyId ? next.licenses.find(candidate => candidate.id === keyId) : findLicense(next, keyHash);
           if (!license) {
             throw new HttpError(404, "KEY_NOT_FOUND", "License key was not found");
           }

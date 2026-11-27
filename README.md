@@ -134,13 +134,26 @@ curl -fsS -X POST "$BASE_URL/revoke" \
   --data "{\"key\":\"$LICENSE_KEY\"}"
 ```
 
-Revocation is idempotent. Future activation and validation fail with HTTP 403 and code `KEY_REVOKED`.
+Revocation is idempotent. Future activation and validation fail with HTTP 403 and code `KEY_REVOKED`. The request may use `{"keyId":"LICENSE_ID"}` instead of the plaintext key, which is useful for the admin dashboard.
+
+### Pause or resume a license (admin)
+
+```sh
+curl -fsS -X POST "$BASE_URL/pause" \
+  -H "Authorization: Bearer $MK_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data "{\"keyId\":\"LICENSE_ID\",\"paused\":true}"
+```
+
+Use `"paused":false` to resume. While paused, activation and validation fail with HTTP 403 and code `KEY_PAUSED`. Revocation remains permanent.
 
 ## Admin dashboard
 
-Open `http://127.0.0.1:3000/admin` (or the equivalent HTTPS URL in production). Enter the admin token and select **Refresh**. The token is kept only in a JavaScript variable in memory; it is not stored in localStorage, the URL, or the HTML. **Logout** clears it and removes the table.
+Open `http://127.0.0.1:3000/admin` (or the equivalent HTTPS URL in production). Enter the admin token and select **Atualizar**. The token is kept only in a JavaScript variable in memory; it is not stored in localStorage, the URL, or the HTML. **Sair** clears it and removes the table.
 
-`GET /licenses` requires the same admin bearer token used for `/issue` and `/revoke`. It returns an array with only metadata: `id`, `createdAt`, `expiresAt`, `expiryDays`, `maxDevices`, `deviceCount`, `lastSeenAt`, `status`, `revokedAt`, and `secondsRemaining`. It never returns plaintext keys, device IDs, key/device hashes, access tokens, or secrets. `/admin` only serves the interface; the data remains protected by `/licenses` authentication.
+The dashboard can generate a key with customer name/contact, expiry days and device limit; pause/resume a key by ID; and revoke a key by ID. It shows customer name, contact, masked ID, status, creation date, expiration, remaining time, devices and last seen. The full generated key is displayed only once after issuance and is never stored in the browser.
+
+`GET /licenses` requires the same admin bearer token used for `/issue`, `/pause` and `/revoke`. It returns an array with only metadata: `id`, `createdAt`, `expiresAt`, `expiryDays`, `maxDevices`, `deviceCount`, `lastSeenAt`, `status`, `revokedAt`, `pausedAt`, `customerName`, `customerContact`, and `secondsRemaining`. It never returns plaintext keys, device IDs, key/device hashes, access tokens, or secrets. `/admin` only serves the interface; the data remains protected by `/licenses` authentication.
 
 Run the admin regression test with:
 
