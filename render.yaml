@@ -10,6 +10,10 @@ services:
         sync: false
       - key: MK_ADMIN_TOKEN
         sync: false
+      - key: MK_SUPABASE_URL
+        sync: false
+      - key: MK_SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       - key: MK_DATA_FILE
         value: /var/data/license-data.json
       - key: MK_TOKEN_TTL_SECONDS

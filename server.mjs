@@ -179,6 +179,73 @@ export function createLicenseServer() {
   let store = loadStore(dataFile);
   let mutationQueue = Promise.resolve();
   const rateBuckets = new Map();
+  const supabaseUrl = String(process.env.MK_SUPABASE_URL || "").replace(/\/+$/, "");
+  const supabaseKey = process.env.MK_SUPABASE_SERVICE_ROLE_KEY || "";
+  const supabaseTable = process.env.MK_SUPABASE_TABLE || "mk_license_store";
+  if (Boolean(supabaseUrl) !== Boolean(supabaseKey)) {
+    throw new Error("MK_SUPABASE_URL and MK_SUPABASE_SERVICE_ROLE_KEY must be configured together");
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(supabaseTable)) {
+    throw new Error("MK_SUPABASE_TABLE must be a simple SQL identifier");
+  }
+  const supabaseEnabled = Boolean(supabaseUrl && supabaseKey);
+
+  function validatePersistentStore(parsed) {
+    if (parsed === null || parsed?.version !== 1 || !Array.isArray(parsed.licenses)) {
+      throw new Error("Supabase returned an unsupported license data format");
+    }
+    return parsed;
+  }
+
+  async function supabaseRequest(method, query, body) {
+    const response = await fetch(`${supabaseUrl}/rest/v1/${supabaseTable}${query}`, {
+      method,
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(method === "POST" ? { Prefer: "resolution=merge-duplicates,return=minimal" } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) {
+      await response.arrayBuffer().catch(() => {});
+      throw new Error(`Supabase storage request failed with HTTP ${response.status}`);
+    }
+    if (response.status === 204) return null;
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  async function savePersistentStore(value) {
+    if (!supabaseEnabled) return;
+    await supabaseRequest("POST", "?on_conflict=id", {
+      id: 1,
+      data: value,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async function restorePersistentStore() {
+    if (!supabaseEnabled) return;
+    const rows = await supabaseRequest("GET", "?id=eq.1&select=data");
+    if (!Array.isArray(rows) || rows.length > 1) {
+      throw new Error("Supabase returned an invalid license store response");
+    }
+    if (rows.length === 1) {
+      store = validatePersistentStore(rows[0].data);
+      return;
+    }
+    // First use: migrate the existing local snapshot, if any, to Supabase.
+    await savePersistentStore(store);
+  }
+
+  const storeReady = restorePersistentStore();
+  // Keep a rejection observable by start() without creating an unhandled rejection
+  // when createLicenseServer() is used directly by an embedding test.
+  storeReady.catch(() => {});
 
   function domainHash(domain, value) {
     return createHmac("sha256", secret)
@@ -303,8 +370,12 @@ export function createLicenseServer() {
 
   async function updateStore(mutator) {
     const operation = mutationQueue.then(async () => {
+      await storeReady;
       const next = JSON.parse(JSON.stringify(store));
       const result = mutator(next);
+      // Persist remotely before the local cache. If Supabase is unavailable,
+      // fail closed instead of acknowledging a license mutation that would be lost.
+      await savePersistentStore(next);
       const serialized = `${JSON.stringify(next, null, 2)}\n`;
       const temporaryFile = `${dataFile}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
 
@@ -593,13 +664,15 @@ export function createLicenseServer() {
   server.on("clientError", (_error, socket) => {
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
   });
+  server.storeReady = storeReady;
   return server;
 }
 
-function start() {
+async function start() {
   const host = process.env.HOST || "127.0.0.1";
   const port = integerSetting("PORT", 3000, 0, 65535);
   const server = createLicenseServer();
+  await server.storeReady;
   server.listen(port, host, () => {
     const address = server.address();
     console.log(JSON.stringify({
@@ -623,7 +696,7 @@ function start() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    start();
+    await start();
   } catch (error) {
     console.error(`Startup failed: ${error.message}`);
     process.exitCode = 1;

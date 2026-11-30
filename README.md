@@ -15,6 +15,8 @@ A small, self-contained license backend using only Node.js built-in modules. It 
 
 The JSON store is intended for a **single server process**. Do not run multiple processes against the same data file. Back up the data file and license secret together; changing `MK_LICENSE_SECRET` makes existing stored key/device identifiers and tokens unusable.
 
+For deployments with ephemeral disks, configure Supabase persistence with `MK_SUPABASE_URL` and `MK_SUPABASE_SERVICE_ROLE_KEY`. The server restores the snapshot before listening and writes every mutation to Supabase before updating the local JSON cache. Startup and mutations fail closed if Supabase cannot be reached. Keep Row Level Security enabled and do not create public policies for `mk_license_store`; the service-role credential must remain only in backend environment variables.
+
 ## Requirements and files
 
 - Node.js 20 or newer (no install or build step).
@@ -33,6 +35,9 @@ The JSON store is intended for a **single server process**. Do not run multiple 
 | `MK_TOKEN_TTL_SECONDS` | No | `300` | Access-token lifetime, from 30 through 3600 seconds. A token never outlives its license. |
 | `MK_RATE_LIMIT_MAX` | No | `60` | Maximum non-health requests per direct peer IP per 60 seconds. |
 | `MK_DATA_FILE` | No | `./license-data.json` beside `server.mjs` | Optional absolute/relative JSON data path, useful for isolated tests. |
+| `MK_SUPABASE_URL` | For external persistence | none | Supabase project URL, without `/rest/v1`; required together with the service-role key. |
+| `MK_SUPABASE_SERVICE_ROLE_KEY` | For external persistence | none | Backend-only Supabase service-role key. Never put this in the userscript or public files. |
+| `MK_SUPABASE_TABLE` | No | `mk_license_store` | Supabase table used for the single JSON snapshot. |
 
 Do not put real credentials in source, shell history, a repository, or this README. On Linux, generate values locally with Node and place them in a root-only environment file or secret manager, for example:
 
@@ -160,6 +165,10 @@ Run the admin regression test with:
 ```sh
 node test-license-admin.mjs
 ```
+
+## Userscript download
+
+`GET /client.user.js` serves the obfuscated Munizkify V3 userscript for native Tampermonkey installation. It contains no backend admin token, license secret, Supabase credential, plaintext license key, or owner bypass.
 
 ## Production HTTPS setup
 
