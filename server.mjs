@@ -14,6 +14,7 @@ const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_FILE = path.join(MODULE_DIRECTORY, "license-data.json");
 const MAX_BODY_BYTES = 16 * 1024;
 const ADMIN_HTML = fs.readFileSync(path.join(MODULE_DIRECTORY, "admin.html"), "utf8");
+const CLIENT_USERSCRIPT_FILE = path.join(MODULE_DIRECTORY, "client.user.js");
 
 class HttpError extends Error {
   constructor(status, code, message, { retryAfter } = {}) {
@@ -359,6 +360,18 @@ export function createLicenseServer() {
 
       if (pathname === "/health" && request.method === "GET") {
         sendJson(response, 200, { status: "ok" });
+        return;
+      }
+
+      if (pathname === "/client.user.js" && request.method === "GET") {
+        const body = fs.readFileSync(CLIENT_USERSCRIPT_FILE);
+        response.writeHead(200, {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Content-Length": body.length,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(body);
         return;
       }
 
