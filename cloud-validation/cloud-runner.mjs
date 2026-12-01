@@ -73,7 +73,23 @@ async function openAndResetLesson(page) {
     await card.click();
   }
   await page.waitForURL(/lesson-view/, { timeout: 60000 });
-  const frame = await waitForPlayerFrame(page);
+  let frame = await waitForPlayerFrame(page);
+  let initialBody = await frame.locator('body').innerText().catch(() => '');
+  log('PLAYER_INICIAL ' + initialBody.replace(/\s+/g, ' ').slice(0, 1200));
+  if (!/Unidade 1, Lição 1/i.test(initialBody)) {
+    log('A lição aberta não é Unidade 1, Lição 1; voltando ao hub pela rota nativa.');
+    const close = frame.locator('button.close-button,[aria-label="Fechar lição"],[aria-label="Close lesson"]').first();
+    if (await close.isVisible().catch(() => false)) await close.click().catch(() => { });
+    await page.goto('https://learn.better.efekta.com/gap/ui/self-study', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await sleep(5000);
+    const card = page.locator('[aria-label^="Lição 1 de 4, Conversando sobre as músicas das quais você gosta"]').first();
+    await card.waitFor({ state: 'visible', timeout: 45000 });
+    await card.click();
+    await page.waitForURL(/lesson-view/, { timeout: 60000 });
+    frame = await waitForPlayerFrame(page);
+    initialBody = await frame.locator('body').innerText().catch(() => '');
+    log('PLAYER_L1 ' + initialBody.replace(/\s+/g, ' ').slice(0, 1200));
+  }
   const options = frame.locator('button.more-options,[aria-label="Mais opções"],[aria-label="More options"]').first();
   await options.waitFor({ state: 'visible', timeout: 45000 });
   await options.click();
@@ -99,7 +115,7 @@ async function main() {
     headless: true,
     args: ['--no-sandbox', '--remote-debugging-port=9223', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
   });
-  let validator;
+  let validator, page;
   try {
     const context = await browser.newContext({
       viewport: { width: 1365, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Cuiaba',
@@ -117,7 +133,7 @@ async function main() {
       const body = await response.body();
       return { status: response.status(), base64: body.toString('base64'), text: body.toString('utf8'), contentType: response.headers()['content-type'] || '' };
     });
-    const page = await context.newPage();
+    page = await context.newPage();
     page.on('pageerror', error => log('PAGE_ERROR ' + error.message));
     await openAndResetLesson(page);
 
@@ -139,6 +155,15 @@ async function main() {
     process.exitCode = code || 0;
   } catch (error) {
     log('CLOUD_RUNNER_FAILURE ' + (error.stack || error.message));
+    if (page) {
+      try {
+        const frames = [];
+        for (const frame of page.frames()) {
+          frames.push({ url: frame.url(), body: (await frame.locator('body').innerText().catch(() => '')).slice(0, 6000) });
+        }
+        fs.writeFileSync(path.join(OUT, 'failure-dom.json'), JSON.stringify({ pageUrl: page.url(), frames }, null, 2));
+      } catch { }
+    }
     process.exitCode = 1;
   } finally {
     if (validator && validator.exitCode === null) validator.kill('SIGTERM');

@@ -112,7 +112,7 @@ const SNAPSHOT_EXPRESSION = `(function(){
       const lesson=fiber.memoizedProps?.lesson;
       if(lesson&&typeof lesson==='object'){progress=String(lesson.progressState||'');break;}
     }
-    return {label:label.slice(0,240),text:(card.innerText||'').replace(/\\s+/g,' ').trim().slice(0,240),unitText:unitText.slice(0,320),progress,done:/complete|done|finished|conclu/i.test(progress+' '+label)};
+    return {label:label.slice(0,240),text:(card.innerText||'').replace(/\\s+/g,' ').trim().slice(0,240),unitText:unitText.slice(0,320),progress,done:/complete|done|finished|conclu|passed/i.test(progress+' '+label)};
   });
   const steps=Array.from(document.querySelectorAll('[role="button"],button')).map(el=>el.getAttribute('aria-label')||'').filter(label=>/^etapa\\s+\\d+/i.test(label)).slice(0,40);
   const media=Array.from(document.querySelectorAll('video,audio')).filter(el=>el.getClientRects().length).map(el=>({currentTime:el.currentTime,duration:el.duration,paused:el.paused,ended:el.ended}));
