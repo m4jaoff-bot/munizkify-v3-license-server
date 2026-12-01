@@ -1,0 +1,53 @@
+name: Munizkify full-course validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: munizkify-full-course-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install runner dependencies
+        working-directory: cloud-validation
+        run: npm install
+
+      - name: Install Chromium
+        working-directory: cloud-validation
+        run: npx playwright install chromium --with-deps
+
+      - name: Test validator rules
+        working-directory: cloud-validation
+        run: npm test
+
+      - name: Run full-course validation
+        working-directory: cloud-validation
+        env:
+          EFKTA_COOKIES_JSON: ${{ secrets.EFKTA_COOKIES_JSON }}
+          MK_LICENSE_KEY: ${{ secrets.MK_LICENSE_KEY }}
+        run: node cloud-runner.mjs
+
+      - name: Upload sanitized validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: munizkify-validation-${{ github.run_id }}
+          path: |
+            cloud-validation/validation-runs/**
+          if-no-files-found: warn
+          retention-days: 14
