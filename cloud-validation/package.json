@@ -1,0 +1,12 @@
+{
+  "name": "munizkify-cloud-validation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test_validate_full_course.mjs",
+    "start": "node cloud-runner.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.56.1"
+  }
+}
