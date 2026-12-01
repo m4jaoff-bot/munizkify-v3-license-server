@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test_validate_full_course.mjs",
+    "test": "node test_validate_full_course.mjs && node test_candidate_contract.mjs",
     "start": "node cloud-runner.mjs"
   },
   "dependencies": {

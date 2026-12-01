@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Munizkify V3
 // @namespace    efekta.autosolver.local
-// @version      3.0.18
+// @version      3.0.19
 // @description  Automação do Lesson Player: painel sincronizado, captura por questão e confirmação pelo DOM.
 // @match        https://learn.better.efekta.com/*
 // @match        https://lesson-player.study.better.efekta.com/*
@@ -977,6 +977,24 @@
     const state = { voice: true, activeVoice: null, timing: null, lessonRange: { ...DEFAULT_SETTINGS.lesson }, lessonId: '', pace: null, taskContext: null, owner: '', revision: -1, generation: 0, running: false, turbo: false, pendingStep: false,
         busy: false, message: 'Aguardando os dados da lição. Se necessário, feche e reabra a lição.',
         filled: 0, advanced: 0, completed: new Set(), acted: new Map(), summaries: new WeakMap(), stopped: false, lastControl: Date.now() };
+    const MK_VALIDATION_BUILD = '3.0.19';
+    const mkValidationEvents = [], mkValidationRoutes = new Map();
+    function mkValidationEvent(type, detail = {}) {
+        const event = { at: Date.now(), type };
+        for (const key of ['taskId', 'taskType', 'route', 'identity', 'message', 'action']) {
+            if (typeof detail[key] === 'string' || typeof detail[key] === 'number') event[key] = String(detail[key]).slice(0, 500);
+        }
+        mkValidationEvents.push(event);
+        if (mkValidationEvents.length > 500) mkValidationEvents.shift();
+    }
+    try {
+        PAGE.__mkValidation = () => ({
+            build: MK_VALIDATION_BUILD,
+            running: state.running, busy: state.busy, generation: state.generation,
+            lessonId: state.lessonId, current: state.taskContext ? { taskId: state.taskContext.taskId || '', taskType: state.taskContext.taskType || '', identity: state.taskContext.identity || '' } : null,
+            events: mkValidationEvents.map(event => ({ ...event }))
+        });
+    } catch { }
     try { PAGE.__mkState = () => ({ running: state.running, stopped: state.stopped, voice: state.voice, busy: state.busy, message: state.message, error: state.error, filled: state.filled, advanced: state.advanced, lessonId: state.lessonId, tasks: tasks.size, completed: state.completed.size, generation: state.generation, acted: [...state.acted.keys()].slice(-25) }); PAGE.__mkTasks = () => [...tasks.values()].map(t => ({ id: t.id, taskType: t.taskType, done: state.completed.has(t.id) })); PAGE.__mkSpeech = () => ({ attempts: [...speechAttempts.entries()].map(([id, a]) => ({ id, ...a })), assessments: [...speechAssessments.entries()] }); PAGE.__mkTaskBody = id => { const task = tasks.get(id); return task ? JSON.stringify(task) : null; }; } catch { }
     function report() {
         window.parent.postMessage({ channel: CHANNEL, kind: 'status', owner: state.owner, revision: state.revision, lessonTargetMs: state.pace?.lessonTargetMs || null, message: state.error || state.message,
@@ -1280,9 +1298,11 @@
             if (mkSpeechFallbackTasks.has(task.id)) {
                 if (!text) throw new Error('A frase da questão não foi encontrada no payload para Kokoro.');
                 state.message = 'Plano B Kokoro somente nesta frase.'; report();
+                mkValidationEvent('speech', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: 'B:kokoro' });
                 const bytes = await mkLoadKokoroSpeechBytes(text, generation, root, controller.signal);
                 wav = new PAGE.Blob([bytes], { type: 'audio/wav' });
             } else if (referenceUrl) {
+                mkValidationEvent('speech', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: 'A:native-reference' });
                 const encoded = await loadReferenceAudio(referenceUrl, controller.signal);
                 const own = state.voiceContext?.state === 'running' ? null : new PAGE.AudioContext();
                 const context = own || state.voiceContext;
@@ -1292,6 +1312,7 @@
                 } finally { if (own) own.close().catch(() => {}); }
             } else {
                 if (!text) throw new Error('A frase da questão não foi encontrada no payload.');
+                mkValidationEvent('speech', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: 'B:google-speech' });
                 const bytes = await mkLoadGoogleSpeechBytes(text, generation, root, controller.signal);
                 wav = new PAGE.Blob([bytes], { type: 'audio/wav' });
             }
@@ -1474,17 +1495,21 @@
                 // Método A: quando o HTML expõe optionid, ele decide qual tarefa repetida é esta.
                 // Não misturar outras tarefas com o mesmo prompt e gabaritos diferentes.
                 const nodeIds = new Set(optionNodes.map(node => node.getAttribute('optionid')));
-                return optionNodes.length === body.responseOptions.length && body.responseOptions.every(option => nodeIds.has(option.id));
+                const matched = optionNodes.length === body.responseOptions.length && body.responseOptions.every(option => nodeIds.has(option.id));
+                if (matched) mkValidationRoutes.set(task.id, 'A:optionid');
+                return matched;
             }
             // Método B: HTML antigo sem optionid usa correspondência por texto.
             // Opções de imagem não têm texto: somente o optionid pode distinguir tarefas com o mesmo prompt.
             if (body.responseOptions.some(option => !textOf(option.content))) return false;
             // Fallback to text matching if IDs don't perfectly align or are absent.
-            return body.responseOptions.every(option => {
+            const matched = body.responseOptions.every(option => {
                 const expected = textOf(option.content);
                 const matchedButton = findOptionButton(buttons, expected);
                 return Boolean(matchedButton);
             });
+            if (matched) mkValidationRoutes.set(task.id, 'B:text');
+            return matched;
         }
         if (type === 'gapfill') {
             const gaps = $all('ef-gapfill-item[gapid]', root);
@@ -1501,10 +1526,15 @@
             const phrases = (body.sections || []).flatMap(section => section.body?.list?.items || []).map(item => plain(item.targetPhrase)).filter(Boolean);
             const shown = $all('.target-phrase', root).map(element => plain(element.textContent));
             if (!headings.length && !phrases.length) return false;
-            if (headings.length > 0 && headings.every(heading => rendered.includes(heading))) return true;
+            if (headings.length > 0 && headings.every(heading => rendered.includes(heading))) {
+                mkValidationRoutes.set(task.id, 'A:heading');
+                return true;
+            }
             // Lista vazia não prova que esta seja a mesma atividade; evita falso positivo.
             if (!phrases.length || phrases.length !== shown.length) return false;
-            return phrases.every((phrase, index) => phrase === shown[index]);
+            const matched = phrases.every((phrase, index) => phrase === shown[index]);
+            if (matched) mkValidationRoutes.set(task.id, 'B:phrases');
+            return matched;
         }
         if (type === 'sequencing' && body.variation === 'assign-index') {
             const nodes = $all('ef-sequencing-assign-index-item[itemid]', root), expected = expectedOf(task).sequencing || {};
@@ -1712,8 +1742,10 @@
         const selectorA = '[data-qa="activity-controls"] button.next-task-button, button.next-task-button';
         // Método B: HTML antigo/alternativo, com rótulo equivalente em outros elementos.
         const selectorB = '[data-qa="activity-controls"] button, button, [role="button"]';
+        let route = 'A:next-selector';
         let next = (root ? $all(selectorA, root).find(textOk) : null) || $all(selectorA).find(textOk);
         if (!next) {
+            route = 'B:next-legacy';
             next = (root ? $all(selectorB, root).find(textOk) : null) || $all(selectorB).find(el => {
                 if (!textOk(el)) return false;
                 if (root && root.contains(el)) return false;
@@ -1722,6 +1754,7 @@
             });
         }
         if (!next) {
+            route = 'B:next-retry';
             // Último recurso: o "Próximo" existe mas o player o deixa desabilitado às vezes até a rolagem
             // efetiva (IntersectionObserver). Rola mais uma vez, espera e tenta clicar mesmo assim.
             scrollAllDown(root);
@@ -1734,6 +1767,7 @@
             });
         }
         if (!next) return false;
+        mkValidationEvent('next', { identity: identity(root), route });
         // O gate do click() rejeita botões desabilitados/aria-disabled: neste último recurso cai pro clique nativo.
         try { await click(next, generation); } catch { try { next.click(); } catch { } }
         state.advanced++;
@@ -1762,6 +1796,7 @@
         next.setAttribute('aria-disabled', 'false');
         next.classList.remove('mat-mdc-button-disabled', 'mdc-button--disabled');
         // O preenchimento altera a identidade do DOM; não cancelar o Next já habilitado pelo guard.
+        mkValidationEvent('next', { taskId, identity: identity(root), route: 'B:language-focus-next' });
         next.click();
         state.advanced++;
         state.message = 'Avançando após rolar a tela.';
@@ -1791,6 +1826,7 @@
                     return false;
                 }
                 await click(button, generation, root);
+                mkValidationEvent('media', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: 'A:language-focus-audio', action: `${index + 1}/${required.length}` });
                 state.acted.set(key, { at: Date.now(), tries: 1 });
                 state.message = `Reproduzindo áudio ${index + 1}/${required.length} da leitura.`;
                 report();
@@ -1827,6 +1863,7 @@
                 const flipKey = `fc-flip|${task.id}|${card.id}`;
                 if (!state.acted.has(flipKey) && !/flipped/i.test(String(flip.className || ''))) {
                     await click(flip, generation, root);
+                    mkValidationEvent('media', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: 'A:flashcard-flip', action: `${index + 1}/${cards.length}` });
                     state.acted.set(flipKey, { at: Date.now(), tries: 1 });
                     state.message = `Virando cartão ${index + 1}/${cards.length}.`;
                     report();
@@ -1846,6 +1883,7 @@
                         return false;
                     }
                     await click(audio, generation, root);
+                    mkValidationEvent('media', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: 'A:flashcard-audio', action: `${index + 1}/${cards.length}` });
                     state.acted.set(audioKey, { at: Date.now(), tries: 1 });
                     state.message = `Reproduzindo áudio do cartão ${index + 1}/${cards.length}.`;
                     report();
@@ -2455,9 +2493,11 @@
                 if (now - reloadAt > 300000) {
                     try { PAGE.sessionStorage.setItem('mk-one-reload-at', String(now)); } catch { }
                     state.message = 'Tela branca detectada; recarregando o player uma vez.'; report();
+                    mkValidationEvent('white-screen', { action: 'reload-player', message: state.message });
                     location.reload();
                 } else {
                     state.error = 'Tela branca persistiu; voltando ao hub para reabrir a lição.';
+                    mkValidationEvent('white-screen', { action: 'recover-hub', message: state.error });
                     state.running = false; report();
                     // Não deixar o player pausado em branco: o controlador volta ao hub e o auto-start reabre a lição.
                     window.parent.postMessage({ channel: CHANNEL, kind: 'recover-hub' }, TOP);
@@ -2649,6 +2689,7 @@
                     if (state.acted.has(skipKey)) {
                         throw new Error('Botão SKIP clicado mas a tarefa não saiu da tela. Verifique manualmente.');
                     }
+                    mkValidationEvent('required-skip', { identity: identity(root), action: 'speaking-unrecognized' });
                     await click(skipBtn, generation, root);
                     state.advanced++;
                     state.message = 'Frase de fala não identificada; pulando a tarefa (SKIP).';
@@ -2668,6 +2709,7 @@
                 const skipAnyKey = 'skipany|' + identity(root);
                 state.acted = state.acted || new Map();
                 if (!state.acted.has(skipAnyKey)) {
+                    mkValidationEvent('required-skip', { identity: identity(root), action: 'task-unresolved' });
                     await click(skipAnyBtn, generation, root);
                     state.advanced++;
                     state.message = 'Tarefa sem resolver reconhecido; pulando via SKIP.';
@@ -2693,6 +2735,7 @@
             const nowT = Date.now();
             if (!st) {
                 state.acted.set(stuckKey, { at: nowT, tries: 1 });
+                mkValidationEvent('task-unrecognized', { identity: identity(root), message: tasks.size ? 'task-bank-present' : 'task-bank-empty' });
             } else if (typeof st.at === 'number' && nowT - st.at > 30000) {
                 state.acted.delete(stuckKey);
                 state.message = 'Tipo não reconhecido; rolando e avançando para a próxima.';
@@ -2701,7 +2744,8 @@
             state.message = tasks.size ? 'Questão ainda não reconhecida ou tipo não suportado. Nenhuma resposta enviada.' : 'Aguardando captura. Feche e reabra a lição com o script ativo.';
             return;
         }
-        state.taskContext = { root, identity: identity(root) };
+        state.taskContext = { root, identity: identity(root), taskId: task.id, taskType: task.taskType };
+        mkValidationEvent('task-matched', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: mkValidationRoutes.get(task.id) || '' });
         if (!pacingAllows(task)) return WAITING;
         const context = task.id;
         // Testes às vezes re-renderizam a questão e perdem a seleção visual: se estava concluída mas
@@ -2728,6 +2772,7 @@
             guard(generation, root);
             if (!done) { if (!(task.taskType === 'multiple-choice' && bodyOf(task).interactionType === 'speech')) state.message = 'Aguardando áudio ou confirmação dos campos pelo player.'; return WAITING; }
             state.completed.add(context); state.filled++;
+            mkValidationEvent('task-completed', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: mkValidationRoutes.get(task.id) || '' });
             try { GM_setValue('munizkify-completed', [...state.completed]); } catch { /* perfis sem GM */ }
         }
         if (task.taskType !== 'multiple-choice' && root.querySelector('.incorrect,.is-incorrect')) throw new Error('O player rejeitou a resposta. Automação pausada.');
@@ -2767,6 +2812,7 @@
         } else if (attempt) { state.message = 'Aguardando o player avançar.'; return; }
         state.acted.set(controlKey, { at: Date.now(), tries: (attempt?.tries || 0) + 1 });
         // O Next já está habilitado; não deixar mudanças de identidade do DOM cancelarem o avanço.
+        mkValidationEvent('next', { taskId: task.id, taskType: task.taskType, identity: identity(root), route: mkValidationRoutes.get(task.id) || '' });
         next.click();
         state.advanced++;
     }
@@ -2787,6 +2833,7 @@
         catch (error) {
             if (error !== CANCELLED && state.generation === generation) {
                 state.error = error.message || 'Erro ao resolver a questão.';
+                mkValidationEvent('error', { message: state.error, taskId: state.taskContext?.taskId || '', taskType: state.taskContext?.taskType || '' });
                 state.retryCount = (state.retryCount || 0) + 1;
                 state.retryAfter = Date.now() + Math.min(15000, 1200 * state.retryCount);
                 // Erros de player/rede são transitórios: não derrubar a automação nem exigir F5.

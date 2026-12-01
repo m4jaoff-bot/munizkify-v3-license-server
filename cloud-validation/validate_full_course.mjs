@@ -121,6 +121,7 @@ const SNAPSHOT_EXPRESSION = `(function(){
     body:(document.body?.innerText||'').slice(0,12000),
     mk:typeof __mkState==='function'?__mkState():null,
     tasks:typeof __mkTasks==='function'?__mkTasks():null,
+    validation:typeof __mkValidation==='function'?__mkValidation():null,
     cards,steps,media,
     nextDisabled:document.querySelector('button.next-task-button')?.disabled??null,
     hasPlayerTask:!!document.querySelector('[data-qa="task"]')
@@ -196,6 +197,7 @@ function progressSignature(snapshot) {
     topAdvanced: top?.mk?.advanced || 0,
     tasks: (player?.tasks || []).filter(task => task.done).map(task => task.id),
     media: (player?.media || []).map(item => [Math.floor(item.currentTime || 0), item.paused, item.ended]),
+    lastValidationEvent: player?.validation?.events?.at(-1) || null,
     message: player?.mk?.message || top?.mk?.message || ''
   });
 }
@@ -230,7 +232,7 @@ function finish(run, status, details = {}) {
 export async function runValidation(options) {
   const run = createRun(options);
   console.log(`RUN ${run.runId} | ${options.startUnit}.${options.startLesson} -> Unidade ${options.endUnit} | CDP ${options.port}`);
-  let lastProgressAt = Date.now(), lastSignature = '', blankSince = 0, missingPlayerSince = 0, unrecognizedSince = new Map();
+  let lastProgressAt = Date.now(), lastSignature = '', blankSince = 0, missingPlayerSince = 0, unrecognizedSince = new Map(), validationCursor = 0;
   const seenFailureEvents = new Set();
   let finished = false;
 
@@ -259,7 +261,7 @@ export async function runValidation(options) {
       }
       appendEvent(run, 'SNAPSHOT', {
         href: snapshot.href, position,
-        player: player ? { mk: player.mk, nextDisabled: player.nextDisabled, steps: player.steps, media: player.media } : null,
+        player: player ? { mk: player.mk, validation: player.validation, nextDisabled: player.nextDisabled, steps: player.steps, media: player.media } : null,
         top: top ? { mk: top.mk } : null,
         pageMissing: snapshot.pageMissing
       });
@@ -280,11 +282,25 @@ export async function runValidation(options) {
           break;
         }
         run.manifest.cleanStartConfirmed = true;
+        run.manifest.build = player?.validation?.build || 'unknown';
+        validationCursor = player?.validation?.events?.length || 0;
         run.manifest.cleanStartAt = new Date().toISOString();
         appendEvent(run, 'CLEAN_START_CONFIRMED', { position });
         console.log('INÍCIO LIMPO CONFIRMADO: ' + position.unit + '.' + position.lesson);
       }
 
+      if (run.manifest.build && player?.validation?.build && player.validation.build !== run.manifest.build) {
+        fail('BUILD_CHANGED', 'A versão mudou durante a execução válida.', { before: run.manifest.build, after: player.validation.build });
+        break;
+      }
+      const validationEvents = player?.validation?.events || [];
+      for (const event of validationEvents.slice(validationCursor)) {
+        if (event.type === 'error') { fail('PLAYER_ERROR', event.message || 'Erro no solver.', { event }); break; }
+        if (event.type === 'white-screen') { fail('WHITE_SCREEN', event.message || 'Tela branca detectada.', { event }); break; }
+        if (event.type === 'required-skip') { fail('REQUIRED_TASK_BYPASSED', 'Atividade obrigatória foi pulada.', { event }); break; }
+      }
+      validationCursor = validationEvents.length;
+      if (finished) break;
       if (player?.mk?.error) { fail('PLAYER_ERROR', player.mk.error, { mk: player.mk, body: player.body?.slice(0, 5000) }); break; }
       if (top?.mk?.error) { fail('CONTROLLER_ERROR', top.mk.error, { mk: top.mk }); break; }
       const failureEvent = requiredFailureEvent(player?.mk?.acted);

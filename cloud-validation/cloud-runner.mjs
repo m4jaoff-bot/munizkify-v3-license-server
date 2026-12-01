@@ -54,6 +54,16 @@ function gmBootstrap(licenseKey, deviceId) {
   };
 }
 
+async function waitForPlayerFrame(page, timeout = 60000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const frame = page.frames().find(item => /lesson-player\.study\.better\.efekta/i.test(item.url()));
+    if (frame) return frame;
+    await sleep(250);
+  }
+  throw new Error('Player da Lição 1 não foi criado dentro do tempo limite.');
+}
+
 async function openAndResetLesson(page) {
   await page.goto('https://learn.better.efekta.com/gap/ui/self-study', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await sleep(7000);
@@ -63,8 +73,7 @@ async function openAndResetLesson(page) {
     await card.click();
   }
   await page.waitForURL(/lesson-view/, { timeout: 60000 });
-  const frame = page.frame({ url: /lesson-player\.study\.better\.efekta/ });
-  if (!frame) throw new Error('Player da Lição 1 não foi criado.');
+  const frame = await waitForPlayerFrame(page);
   const options = frame.locator('button.more-options,[aria-label="Mais opções"],[aria-label="More options"]').first();
   await options.waitFor({ state: 'visible', timeout: 45000 });
   await options.click();
@@ -116,8 +125,7 @@ async function main() {
     await page.goto(page.url(), { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForURL(/lesson-view/, { timeout: 60000 });
     await sleep(1500);
-    const frame = page.frame({ url: /lesson-player\.study\.better\.efekta/ });
-    if (!frame) throw new Error('Player não encontrado depois da injeção do candidato.');
+    const frame = await waitForPlayerFrame(page);
     await frame.waitForFunction(() => document.body.innerText.includes('Unidade 1, Lição 1'), null, { timeout: 45000 });
 
     log('Iniciando validate_full_course.mjs no CDP da nuvem.');
