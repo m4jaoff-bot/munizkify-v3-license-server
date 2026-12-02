@@ -121,6 +121,26 @@ async function openAndResetLesson(page) {
   log('Recomeço nativo confirmado: Unidade 1, Lição 1, todas as etapas pendentes.');
 }
 
+async function installStudyCorsRoute(context) {
+  await context.route('https://api.study.better.efekta.com/*', async route => {
+    const request = route.request();
+    const cors = {
+      'Access-Control-Allow-Origin': 'https://lesson-player.study.better.efekta.com',
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization,Content-Type,Accept,X-EF-Correlation-Id'
+    };
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors, body: '' });
+      return;
+    }
+    const response = await route.fetch();
+    if (/open-lesson|study\/lesson\/command/.test(request.url())) log('API_RESPONSE ' + response.status() + ' ' + request.url());
+    // A resposta nativa é encaminhada integralmente; somente os cabeçalhos CORS são acrescentados.
+    await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
+  });
+}
+
 async function main() {
   const licenseKey = process.env.MK_LICENSE_KEY;
   if (!licenseKey) throw new Error('MK_LICENSE_KEY ausente.');
@@ -136,6 +156,7 @@ async function main() {
       permissions: ['microphone']
     });
     await context.addCookies(cookiesFromEnv());
+    await installStudyCorsRoute(context);
     await context.exposeBinding('__mkGmXhr', async (source, details) => {
       const url = new URL(details.url);
       const allowed = url.origin === 'https://editor-assets.ef.studio' || url.origin === 'https://munizkify-v3-license-server.onrender.com';
@@ -149,6 +170,12 @@ async function main() {
     });
     page = await context.newPage();
     page.on('pageerror', error => log('PAGE_ERROR ' + error.message));
+    page.on('request', request => {
+      if (/open-lesson|study\/lesson\/command/.test(request.url())) {
+        const headers = request.headers();
+        log('OPEN_LESSON_HEADERS ' + JSON.stringify({ names: Object.keys(headers).sort(), origin: headers.origin || '', hasAuthorization: Boolean(headers.authorization), hasCookie: Boolean(headers.cookie), userAgent: headers['user-agent'] || '' }));
+      }
+    });
     page.on('requestfailed', request => log('REQUEST_FAILED ' + request.url() + ' ' + (request.failure()?.errorText || '')));
     page.on('response', response => { if (response.status() >= 400) log('HTTP_ERROR ' + response.status() + ' ' + response.url()); });
     page.on('console', message => { if (['error', 'warning'].includes(message.type())) log('CONSOLE_' + message.type().toUpperCase() + ' ' + message.text().slice(0, 1200)); });
