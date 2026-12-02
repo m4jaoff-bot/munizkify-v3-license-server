@@ -121,6 +121,26 @@ async function openAndResetLesson(page) {
   log('Recomeço nativo confirmado: Unidade 1, Lição 1, todas as etapas pendentes.');
 }
 
+async function installStudyCorsRoute(context) {
+  await context.route('https://api.study.better.efekta.com/*', async route => {
+    const request = route.request();
+    const cors = {
+      'Access-Control-Allow-Origin': 'https://lesson-player.study.better.efekta.com',
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization,Content-Type,Accept,X-EF-Correlation-Id'
+    };
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors, body: '' });
+      return;
+    }
+    const response = await route.fetch();
+    if (/open-lesson|study\/lesson\/command/.test(request.url())) log('API_RESPONSE ' + response.status() + ' ' + request.url());
+    // A resposta nativa é encaminhada integralmente; somente os cabeçalhos CORS são acrescentados.
+    await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
+  });
+}
+
 async function main() {
   const licenseKey = process.env.MK_LICENSE_KEY;
   if (!licenseKey) throw new Error('MK_LICENSE_KEY ausente.');
@@ -136,6 +156,7 @@ async function main() {
       permissions: ['microphone']
     });
     await context.addCookies(cookiesFromEnv());
+    await installStudyCorsRoute(context);
     await context.exposeBinding('__mkGmXhr', async (source, details) => {
       const url = new URL(details.url);
       const allowed = url.origin === 'https://editor-assets.ef.studio' || url.origin === 'https://munizkify-v3-license-server.onrender.com';
