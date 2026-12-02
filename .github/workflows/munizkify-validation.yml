@@ -38,7 +38,7 @@ jobs:
       - name: Run full-course validation
         working-directory: cloud-validation
         env:
-          EFKTA_COOKIES_JSON: ${{ secrets.EFKTA_COOKIES_JSON_V2 }}
+          EFKTA_COOKIES_JSON: ${{ secrets.EFKTA_COOKIES_JSON_V3 }}
           MK_LICENSE_KEY: ${{ secrets.MK_LICENSE_KEY }}
         run: node cloud-runner.mjs
 
