@@ -121,46 +121,21 @@ async function openAndResetLesson(page) {
   log('Recomeço nativo confirmado: Unidade 1, Lição 1, todas as etapas pendentes.');
 }
 
-async function installStudyCorsRoute(context) {
-  await context.route('https://api.study.better.efekta.com/*', async route => {
-    const request = route.request();
-    const cors = {
-      'Access-Control-Allow-Origin': 'https://lesson-player.study.better.efekta.com',
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization,Content-Type,Accept,X-EF-Correlation-Id'
-    };
-    if (request.method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: cors, body: '' });
-      return;
-    }
-    const response = await route.fetch();
-    if (/open-lesson|study\/lesson\/command/.test(request.url())) log('API_RESPONSE ' + response.status() + ' ' + request.url());
-    // A resposta nativa é encaminhada integralmente; somente os cabeçalhos CORS são acrescentados.
-    await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
-  });
-}
-
 async function main() {
   const licenseKey = process.env.MK_LICENSE_KEY;
   if (!licenseKey) throw new Error('MK_LICENSE_KEY ausente.');
   const candidate = fs.readFileSync(path.join(ROOT, 'munizkify-candidate.user.js'), 'utf8');
   const browser = await chromium.launch({
     headless: true,
-    args: ['--no-sandbox', '--remote-debugging-port=9223', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--disable-web-security']
+    args: ['--no-sandbox', '--remote-debugging-port=9223', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
   });
   let validator, page;
   try {
     const context = await browser.newContext({
       viewport: { width: 1365, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Cuiaba',
-      permissions: ['microphone'], bypassCSP: true,
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+      permissions: ['microphone']
     });
     await context.addCookies(cookiesFromEnv());
-    // Tokens exportados podem ser rotacionados ou ficar vinculados ao ambiente anterior.
-    // Mantém SSO e força a emissão de credenciais novas dentro do runner.
-    for (const name of ['efid_tokens', 'azid_token', 'catalyst_token']) await context.clearCookies({ name });
-    log('Tokens EFEKTA antigos removidos; SSO preservado para renovação nativa.');
     await context.exposeBinding('__mkGmXhr', async (source, details) => {
       const url = new URL(details.url);
       const allowed = url.origin === 'https://editor-assets.ef.studio' || url.origin === 'https://munizkify-v3-license-server.onrender.com';
@@ -181,14 +156,7 @@ async function main() {
       }
     });
     page.on('requestfailed', request => log('REQUEST_FAILED ' + request.url() + ' ' + (request.failure()?.errorText || '')));
-    page.on('response', async response => {
-      if (response.status() < 400) return;
-      log('HTTP_ERROR ' + response.status() + ' ' + response.url());
-      if (/open-lesson|study\/lesson\/command/.test(response.url())) {
-        const body = await response.text().catch(() => '');
-        log('API_ERROR_BODY ' + body.slice(0, 2000));
-      }
-    });
+    page.on('response', response => { if (response.status() >= 400) log('HTTP_ERROR ' + response.status() + ' ' + response.url()); });
     page.on('console', message => { if (['error', 'warning'].includes(message.type())) log('CONSOLE_' + message.type().toUpperCase() + ' ' + message.text().slice(0, 1200)); });
     await openAndResetLesson(page);
 
