@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Munizkify V3
 // @namespace    efekta.autosolver.local
-// @version      3.0.21
+// @version      3.0.22
 // @description  Automação do Lesson Player: painel sincronizado, captura por questão e confirmação pelo DOM.
 // @match        https://learn.better.efekta.com/*
 // @match        https://lesson-player.study.better.efekta.com/*
@@ -996,7 +996,7 @@
     const state = { voice: true, activeVoice: null, timing: null, lessonRange: { ...DEFAULT_SETTINGS.lesson }, lessonId: '', pace: null, taskContext: null, owner: '', revision: -1, generation: 0, running: false, turbo: false, pendingStep: false,
         busy: false, message: 'Aguardando os dados da lição. Se necessário, feche e reabra a lição.',
         filled: 0, advanced: 0, completed: new Set(), acted: new Map(), summaries: new WeakMap(), stopped: false, lastControl: Date.now() };
-    const MK_VALIDATION_BUILD = '3.0.21';
+    const MK_VALIDATION_BUILD = '3.0.22';
     const mkValidationEvents = [], mkValidationRoutes = new Map();
     function mkValidationEvent(type, detail = {}) {
         const event = { at: Date.now(), type };
@@ -1556,6 +1556,22 @@
             const matched = phrases.every((phrase, index) => phrase === shown[index]);
             if (matched) mkValidationRoutes.set(task.id, 'B:phrases');
             return matched;
+        }
+        if (type === 'flashcards' && root.querySelector('ef-flashcards-task')) {
+            const expectedCards = body.flashcards || [], words = expectedCards.map(card => plain(card.targetWord || card.translation || '')).filter(Boolean);
+            if (!expectedCards.length || words.length !== expectedCards.length) return false;
+            const flips = $all('.flip-card-inner', root);
+            if (flips.length === expectedCards.length && words.every(word => flips.some(flip => plain(flip.textContent).includes(word)))) {
+                mkValidationRoutes.set(task.id, 'A:flashcard-dom');
+                return true;
+            }
+            // Método B: HTML alternativo/legado usa os hosts EF-FLASHCARD e o texto completo.
+            const hosts = $all('ef-flashcard', root);
+            if (hosts.length === expectedCards.length && words.every(word => hosts.some(host => plain(host.textContent).includes(word)))) {
+                mkValidationRoutes.set(task.id, 'B:flashcard-text');
+                return true;
+            }
+            return false;
         }
         if (type === 'sequencing' && body.variation === 'assign-index') {
             const nodes = $all('ef-sequencing-assign-index-item[itemid]', root), expected = expectedOf(task).sequencing || {};
