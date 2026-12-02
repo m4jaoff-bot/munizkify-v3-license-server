@@ -147,16 +147,16 @@ async function main() {
   const candidate = fs.readFileSync(path.join(ROOT, 'munizkify-candidate.user.js'), 'utf8');
   const browser = await chromium.launch({
     headless: true,
-    args: ['--no-sandbox', '--remote-debugging-port=9223', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+    args: ['--no-sandbox', '--remote-debugging-port=9223', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--disable-web-security']
   });
   let validator, page;
   try {
     const context = await browser.newContext({
       viewport: { width: 1365, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Cuiaba',
-      permissions: ['microphone']
+      permissions: ['microphone'], bypassCSP: true,
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
     });
     await context.addCookies(cookiesFromEnv());
-    await installStudyCorsRoute(context);
     await context.exposeBinding('__mkGmXhr', async (source, details) => {
       const url = new URL(details.url);
       const allowed = url.origin === 'https://editor-assets.ef.studio' || url.origin === 'https://munizkify-v3-license-server.onrender.com';
