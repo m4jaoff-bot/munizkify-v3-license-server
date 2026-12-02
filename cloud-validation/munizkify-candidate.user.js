@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Munizkify V3
 // @namespace    efekta.autosolver.local
-// @version      3.0.20
+// @version      3.0.21
 // @description  Automação do Lesson Player: painel sincronizado, captura por questão e confirmação pelo DOM.
 // @match        https://learn.better.efekta.com/*
 // @match        https://lesson-player.study.better.efekta.com/*
@@ -460,12 +460,24 @@
                 return enabled(el);
             });
             if (steps.length) return { action: 'lesson-step', el: steps[0] };
-            // 8K: se a única pendência for a etapa opcional de I.A., a lição já vale como concluída — sair dela.
+            // 8K: se a única pendência for a etapa opcional de I.A., só sai quando todas as
+            // tarefas capturadas estiverem concluídas. Senão reabre a etapa da primeira pendente.
             {
                 const todasEtapas = $all('[role="button"], button').filter(el => /^etapa\s+\d+/i.test(el.getAttribute('aria-label') || ''));
                 const pendentes = todasEtapas.filter(el => !/conclu|complet/i.test(el.getAttribute('aria-label') || ''));
                 const pendReais = pendentes.filter(el => !ehEtapaChatIA(el.getAttribute('aria-label') || ''));
-                if (todasEtapas.length && pendentes.length && !pendReais.length) return { action: 'exit-lesson' };
+                if (todasEtapas.length && pendentes.length && !pendReais.length) {
+                    if (!tasks.size) return { action: 'none', reason: 'Aguardando as tarefas da lição antes de concluir.' };
+                    const pendentesTarefas = [...tasks.values()].filter(task => !alreadyCompleted.has(task.id) && !state.completed.has(task.id));
+                    if (!pendentesTarefas.length) return { action: 'exit-lesson' };
+                    const comEtapa = pendentesTarefas.map(task => ({ task, step: lessonStepOrder.get(taskStepIds.get(task.id)) })).filter(item => Number.isInteger(item.step)).sort((a, b) => a.step - b.step);
+                    const alvo = comEtapa.length ? todasEtapas.find(el => new RegExp('^Etapa\\s+' + comEtapa[0].step + '[,\\s]', 'i').test(el.getAttribute('aria-label') || '')) : null;
+                    if (alvo) {
+                        mkValidationEvent('reopen-pending-step', { taskId: comEtapa[0].task.id, taskType: comEtapa[0].task.taskType, route: 'B:lesson-plan-step', action: String(comEtapa[0].step) });
+                        return { action: 'lesson-step', el: alvo };
+                    }
+                    return { action: 'none', reason: `Ainda há ${pendentesTarefas.length} tarefa(s) obrigatória(s) pendente(s); não declaro a lição concluída.` };
+                }
             }
             // Regex genérica de avanço pega botões como "Fechar lição" ou "Continuar estudo".
             // Só aceita avanço quando não lembra voltar/sair, e nunca clica em links.
@@ -977,14 +989,14 @@
         });
     }
 
-    const tasks = new Map();
+    const tasks = new Map(), taskStepIds = new Map(), lessonStepOrder = new Map();
     const mkSpeechReferenceCache = new Map();
     const mkSpeechFallbackTasks = new Set();
     const alreadyCompleted = new Set();
     const state = { voice: true, activeVoice: null, timing: null, lessonRange: { ...DEFAULT_SETTINGS.lesson }, lessonId: '', pace: null, taskContext: null, owner: '', revision: -1, generation: 0, running: false, turbo: false, pendingStep: false,
         busy: false, message: 'Aguardando os dados da lição. Se necessário, feche e reabra a lição.',
         filled: 0, advanced: 0, completed: new Set(), acted: new Map(), summaries: new WeakMap(), stopped: false, lastControl: Date.now() };
-    const MK_VALIDATION_BUILD = '3.0.20';
+    const MK_VALIDATION_BUILD = '3.0.21';
     const mkValidationEvents = [], mkValidationRoutes = new Map();
     function mkValidationEvent(type, detail = {}) {
         const event = { at: Date.now(), type };
@@ -1023,6 +1035,8 @@
             if (value.taskId && assessment?.result) speechAssessments.set(value.taskId, { result: assessment.result, at: Date.now() });
             if (value.taskCompleted?.taskId) alreadyCompleted.add(value.taskCompleted.taskId);
             if (value.tasks && !Array.isArray(value.tasks)) for (const [id, taskState] of Object.entries(value.tasks)) if (taskState?.completed) alreadyCompleted.add(id);
+            if (Array.isArray(value.lessonPlan?.content?.steps)) value.lessonPlan.content.steps.forEach((step, index) => { if (step?.id) lessonStepOrder.set(step.id, index + 2); });
+            if (value.stepId && Array.isArray(value.tasks)) for (const task of value.tasks) if (task?.id) taskStepIds.set(task.id, value.stepId);
             if (typeof value.id === 'string' && value.taskType && value.task && value.expectedResponse?.contents) tasks.set(value.id, value);
             for (const [key, child] of Object.entries(value)) if (key !== 'expectedResponse' && child && typeof child === 'object') stack.push(child);
         }
@@ -2614,7 +2628,7 @@
             }
             scrollAllDown(document.body);
             const nav = clickNextLessonOrUnit();
-            if (nav.action === 'none') { state.message = pageKind() === 'lesson' ? 'Aguardando a atividade carregar...' : 'Abra uma atividade da lição para começar.'; return; }
+            if (nav.action === 'none') { state.message = nav.reason || (pageKind() === 'lesson' ? 'Aguardando a atividade carregar...' : 'Abra uma atividade da lição para começar.'); return; }
             // 8K: restando só a etapa opcional de I.A., a lição já vale como concluída — sair da lição.
             if (nav.action === 'exit-lesson') {
                 state.message = 'Só resta a etapa opcional de I.A.; lição dada por concluída — saindo para a próxima.';
