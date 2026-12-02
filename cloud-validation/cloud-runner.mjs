@@ -64,6 +64,18 @@ async function waitForPlayerFrame(page, timeout = 60000) {
   throw new Error('Player da Lição 1 não foi criado dentro do tempo limite.');
 }
 
+async function logPlayerBoot(frame, label) {
+  try {
+    const data = await frame.evaluate(() => ({
+      url: location.href, ready: document.readyState,
+      scripts: Array.from(document.scripts).map(script => script.src || 'inline').filter(Boolean),
+      resources: performance.getEntriesByType('resource').map(entry => ({ name: entry.name, duration: Math.round(entry.duration), size: entry.transferSize })).slice(-30),
+      html: (document.body?.innerHTML || '').slice(0, 1200)
+    }));
+    log(label + ' ' + JSON.stringify(data));
+  } catch (error) { log(label + '_ERROR ' + error.message); }
+}
+
 async function openAndResetLesson(page) {
   await page.goto('https://learn.better.efekta.com/gap/ui/self-study', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await sleep(7000);
@@ -90,6 +102,8 @@ async function openAndResetLesson(page) {
     initialBody = await frame.locator('body').innerText().catch(() => '');
     log('PLAYER_L1 ' + initialBody.replace(/\s+/g, ' ').slice(0, 1200));
   }
+  await sleep(20000);
+  await logPlayerBoot(frame, 'BOOT_20S');
   const options = frame.locator('button.more-options,[aria-label="Mais opções"],[aria-label="More options"]').first();
   await options.waitFor({ state: 'visible', timeout: 45000 });
   await options.click();
@@ -135,6 +149,9 @@ async function main() {
     });
     page = await context.newPage();
     page.on('pageerror', error => log('PAGE_ERROR ' + error.message));
+    page.on('requestfailed', request => log('REQUEST_FAILED ' + request.url() + ' ' + (request.failure()?.errorText || '')));
+    page.on('response', response => { if (response.status() >= 400) log('HTTP_ERROR ' + response.status() + ' ' + response.url()); });
+    page.on('console', message => { if (['error', 'warning'].includes(message.type())) log('CONSOLE_' + message.type().toUpperCase() + ' ' + message.text().slice(0, 1200)); });
     await openAndResetLesson(page);
 
     await context.addInitScript({ content: `(${gmBootstrap.toString()})(${JSON.stringify(licenseKey)}, 'cloud-munizkify-validation-v1');\n${candidate}` });

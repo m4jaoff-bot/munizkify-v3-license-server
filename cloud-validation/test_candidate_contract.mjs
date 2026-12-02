@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const source = fs.readFileSync(new URL('./munizkify-candidate.user.js', import.meta.url), 'utf8');
-assert.match(source, /@version\s+3\.0\.22\b/);
+assert.match(source, /@version\s+3\.0\.23\b/);
 assert.ok(source.includes('PAGE.__mkValidation'));
 assert.ok(source.includes("mkValidationEvent('required-skip'"));
 assert.ok(source.includes("mkValidationEvent('white-screen'"));
@@ -21,9 +21,10 @@ assert.ok(block.indexOf('return false;') < block.indexOf('const sp ='), 'O retor
 assert.ok(source.includes("B:lesson-plan-step"));
 assert.ok(source.includes("A:flashcard-dom"));
 assert.ok(source.includes("B:flashcard-text"));
+assert.ok(source.includes("B:short-target"));
 assert.ok(!source.includes("location.assign('/gap/ui/self-study')"));
 assert.ok(source.includes('lessonStepOrder.set(step.id, index + 2)'));
 assert.ok(!source.includes('KEY_SECRET'));
 assert.ok(!source.includes('MK_ADMIN_TOKEN'));
-console.log('PASS: contrato do candidato 3.0.22 e rotas A/B.');
+console.log('PASS: contrato do candidato 3.0.23 e rotas A/B.');
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Munizkify V3
 // @namespace    efekta.autosolver.local
-// @version      3.0.22
+// @version      3.0.23
 // @description  Automação do Lesson Player: painel sincronizado, captura por questão e confirmação pelo DOM.
 // @match        https://learn.better.efekta.com/*
 // @match        https://lesson-player.study.better.efekta.com/*
@@ -996,7 +996,7 @@
     const state = { voice: true, activeVoice: null, timing: null, lessonRange: { ...DEFAULT_SETTINGS.lesson }, lessonId: '', pace: null, taskContext: null, owner: '', revision: -1, generation: 0, running: false, turbo: false, pendingStep: false,
         busy: false, message: 'Aguardando os dados da lição. Se necessário, feche e reabra a lição.',
         filled: 0, advanced: 0, completed: new Set(), acted: new Map(), summaries: new WeakMap(), stopped: false, lastControl: Date.now() };
-    const MK_VALIDATION_BUILD = '3.0.22';
+    const MK_VALIDATION_BUILD = '3.0.23';
     const mkValidationEvents = [], mkValidationRoutes = new Map();
     function mkValidationEvent(type, detail = {}) {
         const event = { at: Date.now(), type };
@@ -1497,8 +1497,13 @@
             // O audio player cola o nome do botao (ex: "Reproduzir áudio") antes do texto da frase.
             const alvoLimpo = String(target).replace(/^\s*(reproduzir|play|ouvir)\s+(audio|áudio)\s+/, '');
             const expected = norm(textOf(body.targetText));
-            if (expected.length < 5 || alvoLimpo.length < 5) return false;
-            const casa = alvoLimpo.includes(expected);
+            if (expected.length < 2 || alvoLimpo.length < 2) return false;
+            // Palavras curtas (rock, pop, jazz, punk, folk) só contam como palavras inteiras;
+            // frases maiores continuam com a correspondência por inclusão usada antes.
+            const casa = expected.length < 5
+                ? new RegExp('(^|[^a-z0-9])' + expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=[^a-z0-9]|$)', 'i').test(alvoLimpo)
+                : alvoLimpo.includes(expected);
+            if (casa) mkValidationRoutes.set(task.id, expected.length < 5 ? 'B:short-target' : 'A:target-text');
             if (!casa) console.warn('[Munizkify] speaking: alvo="' + alvoLimpo.slice(0, 90) + '" | esperado="' + expected.slice(0, 90) + '"');
             return casa;
         }
