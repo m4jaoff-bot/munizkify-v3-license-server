@@ -157,6 +157,10 @@ async function main() {
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
     });
     await context.addCookies(cookiesFromEnv());
+    // Tokens exportados podem ser rotacionados ou ficar vinculados ao ambiente anterior.
+    // Mantém SSO e força a emissão de credenciais novas dentro do runner.
+    for (const name of ['efid_tokens', 'azid_token', 'catalyst_token']) await context.clearCookies({ name });
+    log('Tokens EFEKTA antigos removidos; SSO preservado para renovação nativa.');
     await context.exposeBinding('__mkGmXhr', async (source, details) => {
       const url = new URL(details.url);
       const allowed = url.origin === 'https://editor-assets.ef.studio' || url.origin === 'https://munizkify-v3-license-server.onrender.com';
