@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Munizkify V3
 // @namespace    efekta.autosolver.local
-// @version      3.0.19
+// @version      3.0.20
 // @description  Automação do Lesson Player: painel sincronizado, captura por questão e confirmação pelo DOM.
 // @match        https://learn.better.efekta.com/*
 // @match        https://lesson-player.study.better.efekta.com/*
@@ -159,8 +159,10 @@
     // ---------- Sistema de keys (licenciamento online, sem segredo no cliente) ----------
     const BUILD = 'CLIENT';
     const IS_OWNER = false;
-    // Local de teste: 127.0.0.1. Para clientes externos, configure a URL HTTPS pública do backend.
+    // ROTA ÚNICA DE LICENÇA — sempre este backend, sempre POST /activate. Sem localhost, sem fallback.
     const LICENSE_API = 'https://munizkify-v3-license-server.onrender.com';
+    const LICENSE_ACTIVATE_PATH = '/activate';
+    const licenseActivateUrl = () => LICENSE_API.replace(/\/$/, '') + LICENSE_ACTIVATE_PATH;
     const LICENSE_STORE = 'mk_license';
     const LICENSE_TOKEN_STORE = 'mk_license_token';
     const LICENSE_DEVICE_STORE = 'mk_device_id';
@@ -195,7 +197,7 @@
         if (!/^https?:\/\//i.test(LICENSE_API) || /license\.example\.com|SEU_DOMINIO/i.test(LICENSE_API)) return { ok: false, reason: 'Servidor de licença não configurado.' };
         try {
             const res = await GM_xmlhttpRequestPromise({
-                method: 'POST', url: LICENSE_API.replace(/\/$/, '') + '/activate', timeout: 60000,
+                method: 'POST', url: licenseActivateUrl(), timeout: 60000,
                 headers: { 'Content-Type': 'application/json' },
                 data: JSON.stringify({ key, deviceId: mkDeviceId(), client: mkClientInfo(), token: GM_getValue(LICENSE_TOKEN_STORE, '') })
             });
@@ -662,6 +664,11 @@
             if (!fromSelf && (event.origin !== PLAYER || !frames().some(frame => frame.contentWindow === event.source))) return;
             const data = event.data;
             if (data?.channel !== CHANNEL) return;
+            if (data.kind === 'recover-lesson') {
+                const href = location.href;
+                if (/\/gap\/ui\/self-study\/lesson-view/i.test(href)) { location.assign(href); return; }
+                location.assign('https://learn.better.efekta.com/gap/ui/self-study'); return;
+            }
             if (data.kind === 'recover-hub') { location.assign('https://learn.better.efekta.com/gap/ui/self-study'); return; }
             if (data.kind === 'hello') {
                 send();
@@ -977,7 +984,7 @@
     const state = { voice: true, activeVoice: null, timing: null, lessonRange: { ...DEFAULT_SETTINGS.lesson }, lessonId: '', pace: null, taskContext: null, owner: '', revision: -1, generation: 0, running: false, turbo: false, pendingStep: false,
         busy: false, message: 'Aguardando os dados da lição. Se necessário, feche e reabra a lição.',
         filled: 0, advanced: 0, completed: new Set(), acted: new Map(), summaries: new WeakMap(), stopped: false, lastControl: Date.now() };
-    const MK_VALIDATION_BUILD = '3.0.19';
+    const MK_VALIDATION_BUILD = '3.0.20';
     const mkValidationEvents = [], mkValidationRoutes = new Map();
     function mkValidationEvent(type, detail = {}) {
         const event = { at: Date.now(), type };
@@ -2496,11 +2503,19 @@
                     mkValidationEvent('white-screen', { action: 'reload-player', message: state.message });
                     location.reload();
                 } else {
-                    state.error = 'Tela branca persistiu; voltando ao hub para reabrir a lição.';
-                    mkValidationEvent('white-screen', { action: 'recover-hub', message: state.error });
-                    state.running = false; report();
-                    // Não deixar o player pausado em branco: o controlador volta ao hub e o auto-start reabre a lição.
-                    window.parent.postMessage({ channel: CHANNEL, kind: 'recover-hub' }, TOP);
+                    let recoverLessonAt = 0;
+                    try { recoverLessonAt = Number(PAGE.sessionStorage.getItem('mk-recover-lesson-at') || 0); } catch { }
+                    if (now - recoverLessonAt > 300000) {
+                        try { PAGE.sessionStorage.setItem('mk-recover-lesson-at', String(now)); } catch { }
+                        state.message = 'Tela branca persistiu; recarregando a lição atual (rota B).'; report();
+                        mkValidationEvent('white-screen', { action: 'recover-lesson', message: state.message });
+                        window.parent.postMessage({ channel: CHANNEL, kind: 'recover-lesson' }, TOP);
+                    } else {
+                        state.error = 'Tela branca persistiu; voltando ao hub para reabrir a lição.';
+                        mkValidationEvent('white-screen', { action: 'recover-hub', message: state.error });
+                        state.running = false; report();
+                        window.parent.postMessage({ channel: CHANNEL, kind: 'recover-hub' }, TOP);
+                    }
                 }
                 return WAITING;
             }
@@ -2603,7 +2618,7 @@
             // 8K: restando só a etapa opcional de I.A., a lição já vale como concluída — sair da lição.
             if (nav.action === 'exit-lesson') {
                 state.message = 'Só resta a etapa opcional de I.A.; lição dada por concluída — saindo para a próxima.';
-                try { window.top.location.assign('https://learn.better.efekta.com/gap/ui/self-study'); } catch { try { location.assign('/gap/ui/self-study'); } catch { } }
+                try { window.top.location.assign('https://learn.better.efekta.com/gap/ui/self-study'); mkValidationEvent('navigate-hub', { route: 'A:top-location' }); } catch { mkValidationEvent('navigate-hub', { route: 'B:postMessage' }); try { window.parent.postMessage({ channel: CHANNEL, kind: 'recover-hub' }, TOP); } catch { } }
                 return WAITING;
             }
             // 8J: logo após uma lição fechar, dá 60s para o app commitar antes de reentrar.
@@ -2663,7 +2678,7 @@
                 if (!state.acted.has(vKey)) { state.acted.set(vKey, true); await click(voltar, generation); state.message = 'Saindo da etapa opcional de I.A.; voltando ao índice.'; }
                 return WAITING;
             }
-            try { window.top.location.assign('https://learn.better.efekta.com/gap/ui/self-study'); } catch { try { location.assign('/gap/ui/self-study'); } catch { } }
+            try { window.top.location.assign('https://learn.better.efekta.com/gap/ui/self-study'); mkValidationEvent('navigate-hub', { route: 'A:top-location' }); } catch { mkValidationEvent('navigate-hub', { route: 'B:postMessage' }); try { window.parent.postMessage({ channel: CHANNEL, kind: 'recover-hub' }, TOP); } catch { } }
             state.message = 'Etapa opcional de I.A. sem saída local; índice do curso (lição dada por concluída).';
             return WAITING;
         }

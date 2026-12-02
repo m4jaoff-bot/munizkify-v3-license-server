@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const source = fs.readFileSync(new URL('./munizkify-candidate.user.js', import.meta.url), 'utf8');
-assert.match(source, /@version\s+3\.0\.19\b/);
+assert.match(source, /@version\s+3\.0\.20\b/);
 assert.ok(source.includes('PAGE.__mkValidation'));
 assert.ok(source.includes("mkValidationEvent('required-skip'"));
 assert.ok(source.includes("mkValidationEvent('white-screen'"));
@@ -16,8 +16,9 @@ const start = source.indexOf('function mkCorrectSpeechResponse');
 const end = source.indexOf('function mkInstallCommandProtocolHook', start);
 const block = source.slice(start, end);
 assert.ok(start >= 0 && end > start);
-assert.ok(block.indexOf('return false;') >= 0, 'A correção nativa incorreta não pode ser transformada em correta.');
-assert.ok(block.indexOf('return false;') < block.indexOf('const sp ='), 'O retorno anti-falsificação precisa continuar antes de qualquer alteração.');
+assert.ok(block.indexOf('return false;') >= 0, 'A correÃ§Ã£o nativa incorreta nÃ£o pode ser transformada em correta.');
+assert.ok(block.indexOf('return false;') < block.indexOf('const sp ='), 'O retorno anti-falsificaÃ§Ã£o precisa continuar antes de qualquer alteraÃ§Ã£o.');
 assert.ok(!source.includes('KEY_SECRET'));
 assert.ok(!source.includes('MK_ADMIN_TOKEN'));
-console.log('PASS: contrato do candidato 3.0.19 e rotas A/B.');
+console.log('PASS: contrato do candidato 3.0.20 e rotas A/B.');
+
