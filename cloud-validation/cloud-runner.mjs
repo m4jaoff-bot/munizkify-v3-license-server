@@ -177,7 +177,14 @@ async function main() {
       }
     });
     page.on('requestfailed', request => log('REQUEST_FAILED ' + request.url() + ' ' + (request.failure()?.errorText || '')));
-    page.on('response', response => { if (response.status() >= 400) log('HTTP_ERROR ' + response.status() + ' ' + response.url()); });
+    page.on('response', async response => {
+      if (response.status() < 400) return;
+      log('HTTP_ERROR ' + response.status() + ' ' + response.url());
+      if (/open-lesson|study\/lesson\/command/.test(response.url())) {
+        const body = await response.text().catch(() => '');
+        log('API_ERROR_BODY ' + body.slice(0, 2000));
+      }
+    });
     page.on('console', message => { if (['error', 'warning'].includes(message.type())) log('CONSOLE_' + message.type().toUpperCase() + ' ' + message.text().slice(0, 1200)); });
     await openAndResetLesson(page);
 
